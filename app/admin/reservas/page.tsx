@@ -25,7 +25,7 @@ import {
 } from "@/components/ui/table";
 
 import { Clock, CheckCircle, XCircle, AlertCircle } from "lucide-react";
-import { ReservaAPI } from "@/lib/reservas-api";
+import { DEMO_MODE, ReservaAPI } from "@/lib/reservas-api";
 
 /* -------------------------
    Tipos REALES DEL BACKEND
@@ -259,7 +259,7 @@ export default function ReservasPage() {
             <Clock className="h-5 w-5 text-[#7A1F1F]" />
             Reservas Registradas
           </CardTitle>
-          <CardDescription>Datos reales desde FastAPI</CardDescription>
+          <CardDescription>{DEMO_MODE ? "Modo demo: datos de ejemplo guardados en tu navegador" : "Datos reales desde FastAPI"}</CardDescription>
         </CardHeader>
 
         <CardContent>
