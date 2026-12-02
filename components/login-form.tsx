@@ -103,10 +103,26 @@ export function LoginForm() {
             </Button>
           </form>
 
-          <div className="mt-6 text-sm text-muted-foreground">
-            <p className="font-medium">Credenciales de prueba:</p>
-            <p>Admin: admin / password</p>
-            <p>Profesor: profesor1 / password</p>
+          <div className="mt-6 space-y-3 text-sm text-muted-foreground">
+            <p className="font-medium">Acceso de demostración</p>
+            <div className="grid grid-cols-2 gap-2">
+              {(["admin", "profesor1"] as const).map((u) => (
+                <Button
+                  key={u}
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    const demo = authenticateUser(u, "password")
+                    if (!demo) return
+                    login(demo)
+                    router.push(demo.role === "admin" ? "/admin" : "/professor")
+                  }}
+                >
+                  {u === "admin" ? "Entrar como admin" : "Entrar como docente"}
+                </Button>
+              ))}
+            </div>
+            <p className="text-xs">También: admin, profesor1 o profesor2 con la contraseña "password".</p>
           </div>
         </CardContent>
       </Card>

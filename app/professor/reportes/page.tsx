@@ -6,7 +6,10 @@ import { Badge } from "@/components/ui/badge"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { StatsCard } from "@/components/stats-card"
 import { DataExport } from "@/components/data-export"
-import { mockCourses, mockReservations } from "@/lib/mock-data"
+import { mockCourses } from "@/lib/mock-data"
+import { useAuth } from "@/contexts/auth-context"
+import { aMinutos, aulas, hoyISO } from "@/lib/catalog"
+import { ReservaAPI, estadoDe, type Reserva } from "@/lib/reservas-api"
 import {
   BarChart,
   Bar,
@@ -22,21 +25,37 @@ import {
   Line,
 } from "recharts"
 import { BookOpen, Calendar, TrendingUp, Clock, Target, Award } from "lucide-react"
-import { useState } from "react"
+import { useEffect, useState } from "react"
 
 export default function ProfessorReportesPage() {
   const [selectedPeriod, setSelectedPeriod] = useState("semester")
 
-  const professorReservations = mockReservations.filter((r) => r.professorId === "2")
-  const professorCourses = mockCourses.filter((c) => c.professorId === "2")
+  const { user } = useAuth()
+  const docenteId = Number(user?.id ?? 0)
+  const [reservas, setReservas] = useState<Reserva[]>([])
+  useEffect(() => {
+    ReservaAPI.getAll().then(setReservas).catch(() => setReservas([]))
+  }, [])
 
-  const classesData = [
-    { month: "Ene", classes: 16, hours: 32, students: 140 },
-    { month: "Feb", classes: 18, hours: 36, students: 155 },
-    { month: "Mar", classes: 20, hours: 40, students: 160 },
-    { month: "Abr", classes: 15, hours: 30, students: 135 },
-    { month: "May", classes: 22, hours: 44, students: 170 },
-  ]
+  const professorReservations = reservas
+    .filter((r) => r.id_docente === docenteId)
+    .map((r) => ({ ...r, status: estadoDe(r) }))
+  const professorCourses = mockCourses.filter((c) => c.professorId === String(docenteId))
+
+  const MESES = ["Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic"]
+  const nMeses = selectedPeriod === "month" ? 1 : selectedPeriod === "year" ? 12 : 6
+  const classesData = Array.from({ length: nMeses }, (_, k) => {
+    const d = new Date(hoyISO() + "T00:00:00")
+    d.setMonth(d.getMonth() - (nMeses - 1) + k)
+    const ym = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`
+    const delMes = professorReservations.filter((r) => r.status === "approved" && r.fecha.startsWith(ym))
+    return {
+      month: MESES[d.getMonth()],
+      classes: delMes.length,
+      hours: Math.round(delMes.reduce((s, r) => s + (aMinutos(r.hora_fin) - aMinutos(r.hora_inicio)) / 60, 0) * 10) / 10,
+      students: delMes.reduce((s, r) => s + (aulas.find((a) => a.idNum === r.id_aula)?.capacity ?? 0), 0),
+    }
+  })
 
   const performanceData = [
     { week: "Sem 1", attendance: 95, completion: 85 },
@@ -57,24 +76,24 @@ export default function ProfessorReportesPage() {
     {
       name: "Aprobadas",
       value: professorReservations.filter((r) => r.status === "approved").length,
-      color: "hsl(var(--primary))",
+      color: "var(--primary)",
     },
     {
       name: "Pendientes",
       value: professorReservations.filter((r) => r.status === "pending").length,
-      color: "hsl(var(--secondary))",
+      color: "var(--secondary)",
     },
     {
       name: "Rechazadas",
       value: professorReservations.filter((r) => r.status === "rejected").length,
-      color: "hsl(var(--destructive))",
+      color: "var(--destructive)",
     },
   ]
 
   const totalClasses = classesData.reduce((acc, month) => acc + month.classes, 0)
   const totalHours = classesData.reduce((acc, month) => acc + month.hours, 0)
   const averageProgress = Math.round(
-    professorCourses.reduce((acc, course) => acc + course.progress, 0) / professorCourses.length,
+    professorCourses.reduce((acc, course) => acc + course.progress, 0) / Math.max(1, professorCourses.length),
   )
 
   const exportData = [
@@ -121,27 +140,24 @@ export default function ProfessorReportesPage() {
         <StatsCard
           title="Clases Impartidas"
           value={totalClasses}
-          description="este semestre"
+          description={{ month: "este mes", semester: "últimos 6 meses", year: "último año" }[selectedPeriod]}
           icon={BookOpen}
-          trend={{ value: 12.5, label: "vs semestre anterior", isPositive: true }}
         />
         <StatsCard
           title="Horas Académicas"
           value={totalHours}
           description="horas de enseñanza"
           icon={Clock}
-          trend={{ value: 8.3, label: "incremento semestral", isPositive: true }}
         />
         <StatsCard
           title="Progreso Promedio"
           value={`${averageProgress}%`}
           description="del syllabus completado"
           icon={TrendingUp}
-          trend={{ value: 15.2, label: "mejora continua", isPositive: true }}
         />
         <StatsCard
           title="Reservas Exitosas"
-          value={`${Math.round((professorReservations.filter((r) => r.status === "approved").length / professorReservations.length) * 100)}%`}
+          value={`${Math.round((professorReservations.filter((r) => r.status === "approved").length / Math.max(1, professorReservations.length)) * 100)}%`}
           description="tasa de aprobación"
           icon={Target}
         />
@@ -161,8 +177,8 @@ export default function ProfessorReportesPage() {
                 <XAxis dataKey="month" />
                 <YAxis />
                 <Tooltip />
-                <Bar dataKey="classes" fill="hsl(var(--primary))" name="Clases" />
-                <Bar dataKey="hours" fill="hsl(var(--secondary))" name="Horas" />
+                <Bar dataKey="classes" fill="var(--primary)" name="Clases" />
+                <Bar dataKey="hours" fill="var(--secondary)" name="Horas" />
               </BarChart>
             </ResponsiveContainer>
           </CardContent>
@@ -171,7 +187,7 @@ export default function ProfessorReportesPage() {
         <Card>
           <CardHeader>
             <CardTitle>Rendimiento Semanal</CardTitle>
-            <CardDescription>Asistencia y completitud de clases</CardDescription>
+            <CardDescription>Asistencia y completitud de clases (datos de ejemplo)</CardDescription>
           </CardHeader>
           <CardContent>
             <ResponsiveContainer width="100%" height={300}>
@@ -180,8 +196,8 @@ export default function ProfessorReportesPage() {
                 <XAxis dataKey="week" />
                 <YAxis />
                 <Tooltip />
-                <Line type="monotone" dataKey="attendance" stroke="hsl(var(--primary))" name="% Asistencia" />
-                <Line type="monotone" dataKey="completion" stroke="hsl(var(--secondary))" name="% Completitud" />
+                <Line type="monotone" dataKey="attendance" stroke="var(--primary)" name="% Asistencia" />
+                <Line type="monotone" dataKey="completion" stroke="var(--secondary)" name="% Completitud" />
               </LineChart>
             </ResponsiveContainer>
           </CardContent>
@@ -227,7 +243,7 @@ export default function ProfessorReportesPage() {
                 <XAxis dataKey="month" />
                 <YAxis />
                 <Tooltip />
-                <Bar dataKey="students" fill="hsl(var(--accent))" name="Estudiantes" />
+                <Bar dataKey="students" fill="var(--accent)" name="Estudiantes" />
               </BarChart>
             </ResponsiveContainer>
           </CardContent>

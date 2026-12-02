@@ -8,7 +8,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { StatsCard } from "@/components/stats-card"
 import { DataExport } from "@/components/data-export"
 import { AulaStatusBadge } from "@/components/aula-status-badge"
-import { mockAulas } from "@/lib/mock-data"
+import { aMinutos, aulas, docenteName, hoyISO, sumarDias } from "@/lib/catalog"
+import { ReservaAPI, estadoDe, type Reserva } from "@/lib/reservas-api"
 import {
   BarChart,
   Bar,
@@ -24,49 +25,88 @@ import {
   Line,
 } from "recharts"
 import { BarChart3, TrendingUp, Calendar, Clock, Filter } from "lucide-react"
-import { useState } from "react"
+import { useEffect, useState } from "react"
 
 export default function ReportesPage() {
-  const [dateRange, setDateRange] = useState<{ from: Date; to: Date } | undefined>()
   const [selectedPeriod, setSelectedPeriod] = useState("week")
+  const [reservas, setReservas] = useState<Reserva[]>([])
 
-  const weeklyUsageData = [
-    { day: "Lunes", usage: 85, classes: 12, hours: 24 },
-    { day: "Martes", usage: 92, classes: 15, hours: 30 },
-    { day: "Miércoles", usage: 78, classes: 11, hours: 22 },
-    { day: "Jueves", usage: 88, classes: 14, hours: 28 },
-    { day: "Viernes", usage: 76, classes: 10, hours: 20 },
-  ]
+  useEffect(() => {
+    ReservaAPI.getAll().then(setReservas).catch(() => setReservas([]))
+  }, [])
 
-  const monthlyTrendData = [
-    { month: "Ene", usage: 82, reservations: 45 },
-    { month: "Feb", usage: 88, reservations: 52 },
-    { month: "Mar", usage: 85, reservations: 48 },
-    { month: "Abr", usage: 91, reservations: 58 },
-    { month: "May", usage: 87, reservations: 55 },
-  ]
+  // Periodo: semana actual, mes actual o semestre (últimas 16 semanas hasta hoy + futuras de la semana).
+  const hoy = hoyISO()
+  const lunes = sumarDias(hoy, -((new Date(hoy + "T00:00:00").getDay() + 6) % 7))
+  const rango: Record<string, [string, string, number]> = {
+    week: [lunes, sumarDias(lunes, 5), 6],
+    month: [hoy.slice(0, 8) + "01", hoy.slice(0, 8) + "31", 26],
+    semester: [sumarDias(lunes, -16 * 7), sumarDias(lunes, 5), 16 * 6],
+  }
+  const [desde, hasta, diasHabiles] = rango[selectedPeriod]
+  const HORAS_DIA = 15
+  const periodoLabel = { week: "esta semana", month: "este mes", semester: "este semestre" }[selectedPeriod]
 
-  const aulaUsageData = mockAulas.map((aula, index) => ({
-    id: aula.id,
-    name: aula.name,
-    type: aula.type,
-    capacity: aula.capacity,
-    usage: Math.floor(Math.random() * 40) + 60,
-    hours: Math.floor(Math.random() * 20) + 10,
-    classes: Math.floor(Math.random() * 15) + 5,
-    professor: index % 2 === 0 ? "Dr. Juan Pérez" : "Dra. María García",
-    status: aula.status,
-  }))
+  const aprobadas = reservas.filter((r) => estadoDe(r) === "approved")
+  const enPeriodo = aprobadas.filter((r) => r.fecha >= desde && r.fecha <= hasta)
+  const horas = (r: Reserva) => (aMinutos(r.hora_fin) - aMinutos(r.hora_inicio)) / 60
+
+  const DIAS = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado"]
+  const aulasOperativas = aulas.filter((a) => a.status !== "maintenance").length
+  const weeklyUsageData = DIAS.map((day, i) => {
+    const delDia = enPeriodo.filter((r) => (new Date(r.fecha + "T00:00:00").getDay() + 6) % 7 === i)
+    const h = delDia.reduce((s, r) => s + horas(r), 0)
+    const semanas = Math.max(1, Math.round(diasHabiles / 6))
+    return {
+      day,
+      classes: delDia.length,
+      hours: Math.round(h * 10) / 10,
+      usage: Math.round((h / (HORAS_DIA * aulasOperativas * semanas)) * 100),
+    }
+  })
+
+  const MESES = ["Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic"]
+  const monthlyTrendData = Array.from({ length: 6 }, (_, k) => {
+    const d = new Date(hoy + "T00:00:00")
+    d.setMonth(d.getMonth() - 5 + k)
+    const ym = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`
+    const delMes = aprobadas.filter((r) => r.fecha.startsWith(ym))
+    const h = delMes.reduce((s, r) => s + horas(r), 0)
+    return {
+      month: MESES[d.getMonth()],
+      reservations: delMes.length,
+      usage: Math.round((h / (HORAS_DIA * aulasOperativas * 26)) * 100),
+    }
+  })
+
+  const aulaUsageData = aulas.map((aula) => {
+    const suyas = enPeriodo.filter((r) => r.id_aula === aula.idNum)
+    const h = suyas.reduce((s, r) => s + horas(r), 0)
+    const porDocente = suyas.reduce<Record<number, number>>((acc, r) => ({ ...acc, [r.id_docente]: (acc[r.id_docente] ?? 0) + 1 }), {})
+    const top = Object.entries(porDocente).sort((a, b) => b[1] - a[1])[0]
+    return {
+      id: aula.id,
+      name: aula.name,
+      type: aula.type,
+      capacity: aula.capacity,
+      usage: aula.status === "maintenance" ? 0 : Math.min(100, Math.round((h / (HORAS_DIA * diasHabiles)) * 100)),
+      hours: Math.round(h * 10) / 10,
+      classes: suyas.length,
+      professor: top ? docenteName(Number(top[0])) : "—",
+      status: aula.status,
+    }
+  })
 
   const typeDistribution = [
-    { name: "Aulas", value: 4, color: "hsl(var(--primary))" },
-    { name: "Laboratorios", value: 2, color: "hsl(var(--secondary))" },
-    { name: "Oficinas", value: 1, color: "hsl(var(--accent))" },
+    { name: "Aulas", value: aulas.filter((a) => a.type === "aula").length, color: "var(--primary)" },
+    { name: "Laboratorios", value: aulas.filter((a) => a.type === "laboratorio").length, color: "var(--secondary)" },
+    { name: "Oficinas", value: aulas.filter((a) => a.type === "oficina").length, color: "var(--accent)" },
   ]
 
-  const totalHours = aulaUsageData.reduce((acc, aula) => acc + aula.hours, 0)
-  const averageUsage = Math.round(aulaUsageData.reduce((acc, aula) => acc + aula.usage, 0) / aulaUsageData.length)
-  const topAula = aulaUsageData.reduce((prev, current) => (prev.usage > current.usage ? prev : current))
+  const totalHours = Math.round(aulaUsageData.reduce((acc, aula) => acc + aula.hours, 0) * 10) / 10
+  const operativas = aulaUsageData.filter((a) => a.status !== "maintenance")
+  const averageUsage = Math.round(operativas.reduce((acc, aula) => acc + aula.usage, 0) / Math.max(1, operativas.length))
+  const topAula = aulaUsageData.reduce((prev, current) => (prev.usage >= current.usage ? prev : current))
 
   return (
     <div className="p-6 space-y-6">
@@ -95,16 +135,14 @@ export default function ReportesPage() {
         <StatsCard
           title="Promedio de Ocupación"
           value={`${averageUsage}%`}
-          description="de todas las aulas"
+          description="de las aulas operativas"
           icon={BarChart3}
-          trend={{ value: 2.1, label: "desde la semana pasada", isPositive: true }}
         />
         <StatsCard
           title="Horas Totales"
           value={totalHours}
-          description="horas de uso esta semana"
+          description={`horas reservadas (${periodoLabel})`}
           icon={Clock}
-          trend={{ value: 5.3, label: "vs semana anterior", isPositive: true }}
         />
         <StatsCard
           title="Aula Más Usada"
@@ -114,10 +152,9 @@ export default function ReportesPage() {
         />
         <StatsCard
           title="Reservas Activas"
-          value="47"
-          description="reservas esta semana"
+          value={enPeriodo.length}
+          description={`reservas aprobadas (${periodoLabel})`}
           icon={Calendar}
-          trend={{ value: 8.2, label: "incremento semanal", isPositive: true }}
         />
       </div>
 
@@ -135,8 +172,8 @@ export default function ReportesPage() {
                 <XAxis dataKey="day" />
                 <YAxis />
                 <Tooltip />
-                <Bar dataKey="usage" fill="hsl(var(--primary))" name="% Ocupación" />
-                <Bar dataKey="classes" fill="hsl(var(--secondary))" name="Clases" />
+                <Bar dataKey="usage" fill="var(--primary)" name="% Ocupación" />
+                <Bar dataKey="classes" fill="var(--secondary)" name="Clases" />
               </BarChart>
             </ResponsiveContainer>
           </CardContent>
@@ -154,8 +191,8 @@ export default function ReportesPage() {
                 <XAxis dataKey="month" />
                 <YAxis />
                 <Tooltip />
-                <Line type="monotone" dataKey="usage" stroke="hsl(var(--primary))" name="% Uso" />
-                <Line type="monotone" dataKey="reservations" stroke="hsl(var(--secondary))" name="Reservas" />
+                <Line type="monotone" dataKey="usage" stroke="var(--primary)" name="% Uso" />
+                <Line type="monotone" dataKey="reservations" stroke="var(--secondary)" name="Reservas" />
               </LineChart>
             </ResponsiveContainer>
           </CardContent>
@@ -201,7 +238,7 @@ export default function ReportesPage() {
                 <XAxis dataKey="day" />
                 <YAxis />
                 <Tooltip />
-                <Bar dataKey="hours" fill="hsl(var(--accent))" name="Horas" />
+                <Bar dataKey="hours" fill="var(--accent)" name="Horas" />
               </BarChart>
             </ResponsiveContainer>
           </CardContent>

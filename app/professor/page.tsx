@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import {
@@ -12,7 +12,10 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog"
 import { Checkbox } from "@/components/ui/checkbox"
-import { weekDays, timeSlots } from "@/lib/mock-data"
+import { weekDays, timeSlots, mockCourses } from "@/lib/mock-data"
+import { useAuth } from "@/contexts/auth-context"
+import { aulaName, diaDe, hoyISO, sumarDias } from "@/lib/catalog"
+import { ReservaAPI, estadoDe, type Reserva } from "@/lib/reservas-api"
 import { Calendar, Clock, BookOpen, CheckCircle, Play, Square } from "lucide-react"
 
 interface ClassSession {
@@ -32,42 +35,37 @@ export default function ProfessorDashboard() {
   const [completedItems, setCompletedItems] = useState<string[]>([])
   const [isClassActive, setIsClassActive] = useState(false)
 
-  // Mock schedule data for the professor
-  const professorSchedule: ClassSession[] = [
-    {
-      id: "1",
-      courseName: "Cálculo I",
-      day: "Lunes",
-      startTime: "08:00",
-      endTime: "10:00",
-      aulaName: "Aula 101",
-      syllabus: ["Límites", "Derivadas", "Integrales", "Aplicaciones"],
-      completedItems: ["Límites", "Derivadas"],
+  // Clases de esta semana: reservas aprobadas del docente que ha iniciado sesión.
+  const { user } = useAuth()
+  const [reservas, setReservas] = useState<Reserva[]>([])
+  useEffect(() => {
+    ReservaAPI.getAll().then(setReservas).catch(() => setReservas([]))
+  }, [])
+
+  const hoy = hoyISO()
+  const lunes = sumarDias(hoy, -((new Date(hoy + "T00:00:00").getDay() + 6) % 7))
+  const semana = Array.from({ length: 6 }, (_, i) => sumarDias(lunes, i))
+  const temario = (desc: string) =>
+    mockCourses.find((c) => desc.toLowerCase().includes(c.name.toLowerCase()))?.syllabus ?? [
+      "Introducción",
+      "Desarrollo del tema",
+      "Práctica",
+      "Evaluación",
+    ]
+
+  const professorSchedule: ClassSession[] = reservas
+    .filter((r) => r.id_docente === Number(user?.id) && estadoDe(r) === "approved" && semana.includes(r.fecha))
+    .map((r) => ({
+      id: String(r.id_reserva),
+      courseName: r.descripcion || "Clase",
+      day: diaDe(r.fecha),
+      startTime: r.hora_inicio.slice(0, 2) + ":00",
+      endTime: r.hora_fin.slice(0, 5),
+      aulaName: aulaName(r.id_aula),
+      syllabus: temario(r.descripcion ?? ""),
+      completedItems: [],
       isActive: false,
-    },
-    {
-      id: "2",
-      courseName: "Cálculo I",
-      day: "Miércoles",
-      startTime: "10:00",
-      endTime: "12:00",
-      aulaName: "Aula 102",
-      syllabus: ["Límites", "Derivadas", "Integrales", "Aplicaciones"],
-      completedItems: ["Límites", "Derivadas"],
-      isActive: false,
-    },
-    {
-      id: "3",
-      courseName: "Cálculo I",
-      day: "Viernes",
-      startTime: "14:00",
-      endTime: "16:00",
-      aulaName: "Aula 101",
-      syllabus: ["Límites", "Derivadas", "Integrales", "Aplicaciones"],
-      completedItems: ["Límites", "Derivadas"],
-      isActive: false,
-    },
-  ]
+    }))
 
   const handleStartClass = () => {
     setIsClassActive(true)

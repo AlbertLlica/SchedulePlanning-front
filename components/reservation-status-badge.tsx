@@ -1,43 +1,25 @@
 import { Badge } from "@/components/ui/badge"
 import { CheckCircle, XCircle, AlertCircle } from "lucide-react"
-import type { Reservation } from "@/lib/mock-data"
+import type { EstadoReserva } from "@/lib/reservas-api"
 
-interface ReservationStatusBadgeProps {
-  status: Reservation["status"]
-  showIcon?: boolean
-}
+const config = {
+  pending: { className: "bg-amber-100 text-amber-900 hover:bg-amber-100", icon: AlertCircle, label: "Pendiente" },
+  approved: { className: "bg-[#7A1F1F] text-white hover:bg-[#7A1F1F]", icon: CheckCircle, label: "Aprobada" },
+  rejected: { className: "bg-gray-200 text-gray-700 hover:bg-gray-200", icon: XCircle, label: "Rechazada" },
+} as const
 
-export function ReservationStatusBadge({ status, showIcon = true }: ReservationStatusBadgeProps) {
-  const getStatusConfig = (status: Reservation["status"]) => {
-    switch (status) {
-      case "pending":
-        return {
-          variant: "secondary" as const,
-          icon: AlertCircle,
-          label: "Pendiente",
-        }
-      case "approved":
-        return {
-          variant: "default" as const,
-          icon: CheckCircle,
-          label: "Aprobada",
-        }
-      case "rejected":
-        return {
-          variant: "destructive" as const,
-          icon: XCircle,
-          label: "Rechazada",
-        }
-    }
-  }
-
-  const config = getStatusConfig(status)
-  const Icon = config.icon
-
+export function EstadoBadge({ estado, showIcon = true }: { estado: EstadoReserva; showIcon?: boolean }) {
+  const c = config[estado]
+  const Icon = c.icon
   return (
-    <Badge variant={config.variant} className={showIcon ? "flex items-center gap-1" : ""}>
+    <Badge className={`${c.className} ${showIcon ? "flex w-fit items-center gap-1" : ""}`}>
       {showIcon && <Icon className="h-3 w-3" />}
-      {config.label}
+      {c.label}
     </Badge>
   )
 }
+
+/** Compatibilidad con el nombre anterior. */
+export const ReservationStatusBadge = ({ status, showIcon }: { status: EstadoReserva; showIcon?: boolean }) => (
+  <EstadoBadge estado={status} showIcon={showIcon} />
+)
